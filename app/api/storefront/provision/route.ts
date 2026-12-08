@@ -278,6 +278,9 @@ export async function POST(req: Request) {
           org_id: newOrg.id,
           plan_code: payment.plan,
           plan_name: input.product_plan.toLowerCase(),
+          // The product this payment bought, recorded per purchase: an org may
+          // later buy a second product, which org.category cannot express.
+          product: payment.institutionType,
           reference: payment.reference,
           status: 'success',
           amount: payment.amount / 100,

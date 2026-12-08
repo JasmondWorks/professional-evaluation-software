@@ -596,84 +596,84 @@ model supervision_cost {
 }
 
 model pesuser {
-  id                     String          @id @unique(map: "pesuser_id_unique") @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  name                   String          @db.VarChar(255)
-  email                  String          @unique @db.VarChar(255)
-  password               String          @db.VarChar(255)
-  gsm                    String?         @db.VarChar(50)
+  id                              String          @id @unique(map: "pesuser_id_unique") @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name                            String          @db.VarChar(255)
+  email                           String          @unique @db.VarChar(255)
+  password                        String          @db.VarChar(255)
+  gsm                             String?         @db.VarChar(50)
   // Email deliverability, updated by the Resend webhook: delivered | bounced |
   // complained. "bounced" flags the address as undeliverable in the UI.
-  email_status           String?         @db.VarChar(30)
-  email_status_at        DateTime?
+  email_status                    String?         @db.VarChar(30)
+  email_status_at                 DateTime?
   // Read access the org admin grants a staff member to see their own
   // department's / faculty's stress results (toggled by the admin).
-  view_department_stress Boolean         @default(false)
-  view_faculty_stress    Boolean         @default(false)
+  view_department_stress          Boolean         @default(false)
+  view_faculty_stress             Boolean         @default(false)
   // Functional role — always a system PRESET so role-based UI stays predictable.
-  role                   String?         @db.VarChar(50)
+  role                            String?         @db.VarChar(50)
   // Human-facing role label to SHOW (e.g. the custom role name "Paginator").
   // Falls back to `role` when the employee holds a preset directly.
-  display_role           String?         @db.VarChar(255)
-  address                String?
-  faculty_college        String?         @db.VarChar(255)
-  dob                    DateTime?       @db.Date
-  doa                    DateTime?       @db.Date
-  poa                    String?         @db.VarChar(255)
-  doc                    String?         @db.VarChar(255)
-  post                   String?         @db.VarChar(255)
-  dopp                   DateTime?       @db.Date
-  level                  String?         @db.VarChar(50)
+  display_role                    String?         @db.VarChar(255)
+  address                         String?
+  faculty_college                 String?         @db.VarChar(255)
+  dob                             DateTime?       @db.Date
+  doa                             DateTime?       @db.Date
+  poa                             String?         @db.VarChar(255)
+  doc                             String?         @db.VarChar(255)
+  post                            String?         @db.VarChar(255)
+  dopp                            DateTime?       @db.Date
+  level                           String?         @db.VarChar(50)
   // Which management level this person sits at, 1 being the first level above
   // the supervisory staff. NULL for everyone who holds no management post.
   // Section 21 counts these to get the real head count per level.
-  management_level       Int?
-  image                  String?         @db.VarChar(255)
-  org_id                 String?         @db.Uuid
-  dept                   String?         @db.VarChar(255)
-  tier                   String?         @default("bronze") @db.VarChar(50)
-  category               String?         @db.VarChar(100)
-  plan                   String?         @db.VarChar(100)
-  resettoken             String?         @db.VarChar(255)
-  resettokenexpiry       DateTime?       @db.Timestamp(6)
+  management_level                Int?
+  image                           String?         @db.VarChar(255)
+  org_id                          String?         @db.Uuid
+  dept                            String?         @db.VarChar(255)
+  tier                            String?         @default("bronze") @db.VarChar(50)
+  category                        String?         @db.VarChar(100)
+  plan                            String?         @db.VarChar(100)
+  resettoken                      String?         @db.VarChar(255)
+  resettokenexpiry                DateTime?       @db.Timestamp(6)
   // True whenever the password on this account was generated for the person
   // rather than chosen by them — an employee added by an admin, or an admin
   // resetting somebody. They are held at the change-password screen until they
   // choose their own. Named for the intent, not the event: it is also correct
   // after an admin-forced reset, which is not a first login.
-  must_change_password   Boolean         @default(false)
+  must_change_password            Boolean         @default(false)
   // When they first signed in. Null means invited and never arrived, which is
   // a different problem from a forgotten password.
-  first_login_at         DateTime?       @db.Timestamp(6)
+  first_login_at                  DateTime?       @db.Timestamp(6)
   // A SHA-256 hash of the set-password / reset token, never the token itself:
   // a leaked backup or query log would otherwise be a takeover of every
   // account with one outstanding. Single pair of columns, with the purpose
   // recorded, because the two flows differ only in wording and lifetime.
-  password_token         String?         @db.VarChar(64)
-  password_token_expiry  DateTime?       @db.Timestamp(6)
-  password_token_purpose String?         @db.VarChar(20)
+  password_token                  String?         @db.VarChar(64)
+  password_token_expiry           DateTime?       @db.Timestamp(6)
+  password_token_purpose          String?         @db.VarChar(20)
   // Legacy lifetime audit counter. Superseded by org_auditor.consecutive_years
   // for the per-org 3-year cap — left in place (unused by new code) rather
   // than dropped, so historical reads of it still resolve.
-  audit_count            Int?            @default(0)
+  audit_count                     Int?            @default(0)
   // Whether this auditor currently holds platform-wide global recognition —
   // the actual recognized-or-not flag. Distinct from the request-state fields
   // below so a revoke (see global_recognition_revoked_at) doesn't erase the
   // history of the original request/approval.
-  globally_recognized         Boolean?  @default(false)
+  globally_recognized             Boolean?        @default(false)
   // 'pending' | 'approved' | 'rejected' | null (null = never requested).
   // Seeded to 'pending' automatically when an org-admin-invited auditor
   // answers "Yes" to the questionnaire's global-recognition question — no
   // separate platform-admin invite is sent.
-  global_recognition_status   String?   @db.VarChar(20)
+  global_recognition_status       String?         @db.VarChar(20)
   global_recognition_requested_at DateTime?
   global_recognition_decided_at   DateTime?
   // Set when a previously-approved recognition is later revoked by the
   // platform admin, independent of the approve/reject cycle above.
   global_recognition_revoked_at   DateTime?
-  updated_at             DateTime?       @default(now()) @db.Timestamp(6)
-  notifications          notifications[]
-  subscriptions          subscriptions[]
-  org_auditor_as_auditor org_auditor[]   @relation("org_auditor_auditor")
+  updated_at                      DateTime?       @default(now()) @db.Timestamp(6)
+  notifications                   notifications[]
+  subscriptions                   subscriptions[]
+  org_auditor_as_auditor          org_auditor[]   @relation("org_auditor_auditor")
 
   @@unique([name, dept, org_id], map: "unique_user_per_dept_org")
   @@index([resettoken], map: "idx_pesuser_resettoken")
@@ -897,12 +897,40 @@ model subscriptions_info {
   org_id        String?   @db.Uuid
   plan_code     String    @db.VarChar(100)
   plan_name     String?   @db.VarChar(100)
+  // Which product was bought: ACADEMIC | COMPANY | PUBLIC. An organization may
+  // own more than one (the client, 23 November), so the product belongs to the
+  // purchase and not to org.category. NULL on rows written before the column
+  // existed and on the PayPal webhook's own rows, which never knew it.
+  product       String?   @db.VarChar(20)
   reference     String    @unique @db.VarChar(100)
+  // The reference of the subscription that superseded this one — set when the
+  // organization migrates to another plan, which ends this row the same day.
+  replaced_by   String?   @db.VarChar(100)
   status        String?   @default("pending") @db.VarChar(50)
   amount        Decimal?  @db.Decimal(12, 2)
   paid_at       DateTime? @db.Timestamp(6)
   created_at    DateTime? @default(now()) @db.Timestamp(6)
   expires_at    DateTime? @default(now()) @db.Timestamp(6)
+
+  @@index([product], map: "subscriptions_info_product_idx")
+  @@index([org_id], map: "subscriptions_info_org_id_idx")
+}
+
+model subscription_reminders {
+  id                     String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  // subscriptions_info.reference of the subscription being reminded about.
+  subscription_reference String    @db.VarChar(100)
+  org_id                 String?   @db.Uuid
+  /// How many days before expiry this reminder was for: 30, 14, 7 or 1. One
+  /// row per milestone actually sent, which is what keeps the daily sweep
+  /// idempotent — see app/lib/billing/renewalReminders.ts.
+  days_before            Int
+  expires_at             DateTime? @db.Timestamp(6)
+  sent_to                String?   @db.VarChar(255)
+  sent_at                DateTime  @default(now()) @db.Timestamptz(6)
+
+  @@unique([subscription_reference, days_before], map: "subscription_reminders_unique")
+  @@index([org_id], map: "subscription_reminders_org_id_idx")
 }
 
 model unit_head_overloading {

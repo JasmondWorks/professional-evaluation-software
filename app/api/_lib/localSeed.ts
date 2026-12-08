@@ -258,6 +258,7 @@ export async function seedLocalOrg(input: LocalSeedInput): Promise<LocalSeedResu
       org_id: org.id,
       plan_code: 'local-seed',
       plan_name: plan.toLowerCase(),
+      product: input.org.category.toUpperCase(),
       reference: `local-seed-${org.id}`,
       status: 'success',
       paid_at: new Date(),

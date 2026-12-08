@@ -17,7 +17,7 @@ import { apiFetch } from '@/app/utils/apiFetch';
 // mid-render and sometimes left them blank until a full page reload.
 const BUTTON_STYLE = { layout: "vertical" as const, label: "subscribe" as const };
 
-function SubscriptionButton({ plan }: { plan: string }) {
+function SubscriptionButton({ plan, onRecorded }: { plan: string; onRecorded?: () => void }) {
   const createSubscription = useCallback(
     async () => {
       const token = getAccessToken();
@@ -42,12 +42,62 @@ function SubscriptionButton({ plan }: { plan: string }) {
     [plan],
   );
 
-  const onApprove = useCallback(async (data: { subscriptionID?: string | null }) => {
-    // subscription approved
-    // data.subscriptionID has the subscription id
-    // store this with your backend if needed, or finalise UX
-    notify.success("Subscription successful", "ID: " + data.subscriptionID);
-  }, []);
+  // Approval at PayPal is not the end of it: the plan has to be recorded
+  // against the organization, which is what starts the new 365 days and ends
+  // the plan being migrated away from (the client, 23 November). The webhook
+  // does the same thing and is idempotent on the reference, so this is the
+  // fast path rather than the only one — if it fails, or PayPal has not
+  // finished activating the subscription yet, the webhook still lands it.
+  const onApprove = useCallback(
+    async (data: { subscriptionID?: string | null }) => {
+      const reference = data.subscriptionID;
+      if (!reference) {
+        notify.success("Subscription successful");
+        return;
+      }
+
+      try {
+        const res = await apiFetch("/api/subscriptions/upgrade", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ plan, reference }),
+        });
+        const body = await res.json().catch(() => ({}));
+
+        if (res.ok) {
+          const renews = body.renewsOn
+            ? new Date(body.renewsOn).toLocaleDateString(undefined, {
+                day: "numeric",
+                month: "long",
+                year: "numeric",
+              })
+            : null;
+          notify.success(
+            `You are now on the ${plan} plan`,
+            renews ? `Renews on ${renews}.` : undefined,
+          );
+        } else {
+          // Most often a subscription PayPal has accepted but not yet
+          // activated. The payment is real either way, so this is not
+          // reported as a failure.
+          notify.success(
+            "Payment received",
+            "Your plan will be updated as soon as PayPal confirms it.",
+          );
+          console.warn("upgrade after approval:", body);
+        }
+      } catch (err) {
+        console.error("Could not record the plan change:", err);
+        notify.success(
+          "Payment received",
+          "Your plan will be updated as soon as PayPal confirms it.",
+        );
+      } finally {
+        onRecorded?.();
+      }
+    },
+    [plan, onRecorded],
+  );
 
   const onError = useCallback((err: Record<string, unknown>) => {
     console.error("PayPal subscription error:", err);

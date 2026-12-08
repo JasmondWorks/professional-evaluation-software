@@ -14,7 +14,8 @@ import {
    Setting2,
    Data2,
    Verify,
-   MessageQuestion
+   MessageQuestion,
+   Wallet
 } from 'iconsax-react';
 import jwt from 'jsonwebtoken'
 import Link from 'next/link';
@@ -131,6 +132,10 @@ export default function Sidebar({is_sidebar_active, handleSideBar}:
       // Platform-wide, not org-scoped: the "Organization" items a super-admin
       // sees.
       { key: 13, name: 'Organizations', icon: People, href: '/organizations', group: 'Organization', role_access: ['super-admin'] },
+      // What each organization has bought, the plan it is on and whether it is
+      // paid up for the current year — platform operator only, since it reads
+      // across every tenant.
+      { key: 16, name: 'Subscriptions', icon: Wallet, href: '/subscriptions', group: 'Organization', role_access: ['super-admin'] },
 
       // Account — you, and the settings hub.
       { key: 14, name: 'Profile', icon: ProfileCircle, href: '/profile', group: 'Account', role_access: ['super-admin', 'admin', 'lecturer', 'industrial-engineer', 'hod', 'dept-admin', 'unit-head', 'employee-w', 'auditor'] },

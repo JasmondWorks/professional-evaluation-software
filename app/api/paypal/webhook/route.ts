@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import prisma from "../../prisma.dev"; // your Prisma client
-import crypto from "crypto";
+import {
+  recordPaypalCancellation,
+  recordPaypalRenewal,
+  recordPaypalSubscription,
+} from "@/app/lib/billing/paypalLedger";
 
 // PayPal has separate live/sandbox API hosts; verifying against sandbox in
 // production would reject every real webhook (or worse, validate against the
@@ -10,12 +13,19 @@ const PAYPAL_API_BASE =
     ? "https://api-m.paypal.com"
     : "https://api-m.sandbox.paypal.com";
 
-async function verifyWebhook(request: NextRequest, webhookId: string): Promise<boolean> {
+// The raw body is passed in rather than read here: a request body can only be
+// consumed once, and POST below has already read it to parse the event. This
+// function used to call request.text() a second time, which throws — so every
+// delivery failed signature verification before any of it was recorded.
+async function verifyWebhook(
+  request: NextRequest,
+  webhookId: string,
+  webhookEventBody: string,
+): Promise<boolean> {
   const certUrl = request.headers.get("paypal-cert-url")!;
   const authAlgo = request.headers.get("paypal-auth-algo")!;
   const transmissionId = request.headers.get("paypal-transmission-id")!;
   const transmissionTime = request.headers.get("paypal-transmission-time")!;
-  const webhookEventBody = await request.text();
   const transmissionSig = request.headers.get("paypal-transmission-sig")!;
 
   // ====== Get Access Token ======
@@ -67,7 +77,7 @@ export async function POST(req: NextRequest) {
     const bodyText = await req.text();
     const webhookEvent = JSON.parse(bodyText);
 
-    const isValid = await verifyWebhook(req, webhookId);
+    const isValid = await verifyWebhook(req, webhookId, bodyText);
     if (!isValid) {
       console.error("Invalid webhook signature");
       return NextResponse.json({ error: "Invalid signature" }, { status: 400 });
@@ -78,69 +88,59 @@ export async function POST(req: NextRequest) {
     console.log("Received PayPal webhook:", eventType);
 
     // ===== Handle Event Types =====
+    //
+    // Every branch here used to write its own raw SQL against columns
+    // subscriptions_info does not have ('org', 'updated_at'), storing the
+    // organization as 'N/A' and the plan as the literal 'PAYPAL_PLAN'. The
+    // ledger module below is the single place that knows how to attribute a
+    // payment, what a plan migration does to the plan before it, and that a
+    // renewal restarts the 365 days — see app/lib/billing/paypalLedger.ts.
     switch (eventType) {
       case "BILLING.SUBSCRIPTION.CREATED":
       case "BILLING.SUBSCRIPTION.ACTIVATED": {
-        const subscriptionId = resource.id;
-        const status = resource.status;
-        const startTime = resource.start_time || new Date().toISOString();
-        const planId = resource.plan_id;
         const amountValue =
-          resource.billing_info?.last_payment?.amount?.value ||
-          resource.plan?.billing_cycles?.[0]?.pricing_scheme?.fixed_price?.value ||
-          "0.00";
-        const payerEmail =
-          resource.subscriber?.email_address || "unknown@example.com";
-        const payerName =
-          resource.subscriber?.name?.given_name +
-            " " +
-            resource.subscriber?.name?.surname || "Unknown";
+          resource.billing_info?.last_payment?.amount?.value ??
+          resource.plan?.billing_cycles?.[0]?.pricing_scheme?.fixed_price?.value ??
+          null;
 
-        // ✅ Save to your subscriptions_info table
-        await prisma.$executeRaw`
-          INSERT INTO subscriptions_info (
-            pesuser_email, pesuser_name, org, plan_code, plan_name,
-            reference, status, amount, paid_at, created_at
-          )
-          VALUES (
-            ${payerEmail},
-            ${payerName},
-            'N/A',
-            ${planId},
-            'PAYPAL_PLAN',
-            ${subscriptionId},
-            ${status},
-            ${Number(amountValue)},
-            ${startTime},
-            now()
-          )
-        `;
+        await recordPaypalSubscription({
+          reference: resource.id,
+          paypalPlanId: resource.plan_id ?? null,
+          status: resource.status ?? null,
+          paidAt: new Date(
+            resource.billing_info?.last_payment?.time ?? resource.start_time ?? Date.now(),
+          ),
+          nextBillingTime: resource.billing_info?.next_billing_time
+            ? new Date(resource.billing_info.next_billing_time)
+            : null,
+          amount: amountValue === null ? null : Number(amountValue),
+          payerEmail: resource.subscriber?.email_address ?? null,
+          payerName:
+            [resource.subscriber?.name?.given_name, resource.subscriber?.name?.surname]
+              .filter(Boolean)
+              .join(" ") || null,
+        });
         break;
       }
 
       case "BILLING.SUBSCRIPTION.PAYMENT.SUCCEEDED":
       case "PAYMENT.SALE.COMPLETED": {
-        const subscriptionId = resource.billing_agreement_id ?? resource.id;
-        const lastBillingTime = resource.update_time ?? resource.create_time ?? new Date().toISOString();
-
-        await prisma.$executeRaw`
-          UPDATE subscriptions_info
-          SET status = 'success',
-              paid_at = ${lastBillingTime},
-              updated_at = now()
-          WHERE reference = ${subscriptionId}
-        `;
+        const reference = resource.billing_agreement_id ?? resource.id;
+        const renewal = await recordPaypalRenewal({
+          reference,
+          paidAt: new Date(resource.update_time ?? resource.create_time ?? Date.now()),
+          nextBillingTime: resource.billing_info?.next_billing_time
+            ? new Date(resource.billing_info.next_billing_time)
+            : null,
+        });
+        if (!renewal.renewed) {
+          console.warn("paypal/webhook: payment for an unknown subscription", reference);
+        }
         break;
       }
 
       case "BILLING.SUBSCRIPTION.CANCELLED": {
-        const subscriptionId = resource.id;
-        await prisma.$executeRaw`
-          UPDATE subscriptions_info
-          SET status = 'cancelled',
-              updated_at = now()
-          WHERE reference = ${subscriptionId}
-        `;
+        await recordPaypalCancellation(resource.id);
         break;
       }
 

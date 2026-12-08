@@ -2,7 +2,7 @@
 
 import { notify } from "@/lib/toast";
 import Link from "next/link";
-import { useEffect, useState, Suspense } from "react";
+import { useCallback, useEffect, useState, Suspense } from "react";
 import { usePayPalScriptReducer } from "@paypal/react-paypal-js";
 import Subscriptionbutton from "../../components/subscription/paypal";
 import PayPalProviderWrapper from "../../components/subscription/paypalWrapper";
@@ -48,6 +48,24 @@ export default function Home() {
   const [email, setEmail] = useState("");
   const [maintenance, setMaintenance] = useState(false);
 
+  // Shared by the initial load and by the refresh after a purchase: a plan
+  // migration is recorded the moment PayPal approves it (see
+  // app/components/subscription/paypal.tsx), so the "Current plan" badge should
+  // move without a page reload.
+  const refreshActivePlan = useCallback(async () => {
+    const token = getAccessToken();
+    if (!token) return;
+    try {
+      const res = await apiFetch(`/api/subscriptions/active`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await res.json();
+      if (data.active) setActivePlan(String(data.plan).toLowerCase());
+    } catch (err) {
+      console.error("Failed to fetch subscription:", err);
+    }
+  }, []);
+
   useEffect(() => {
     const token = getAccessToken();
     if (!token) return;
@@ -68,34 +86,8 @@ export default function Home() {
       console.error("Invalid token:", err);
     }
 
-    const fetchSubscription = async () => {
-      try {
-        const res = await apiFetch(`/api/subscriptions/active`, {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
-        });
-        const data = await res.json();
-        if (data.active) setActivePlan(data.plan?.toLowerCase());
-      } catch (err) {
-        console.error("Failed to fetch subscription:", err);
-      }
-    };
-
-    fetchSubscription();
-  }, [email]);
-
-  const handleUpgrade = async (oldPlan: string, newPlan: string) => {
-    try {
-      await apiFetch("/api/subscriptions/upgrade", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, oldPlan, newPlan }),
-      });
-    } catch (err) {
-      console.error("Upgrade failed:", err);
-    }
-  };
+    void refreshActivePlan();
+  }, [email, refreshActivePlan]);
 
   // --- CANCEL PLAN HANDLER ---
   const handleCancelPlan = async () => {
@@ -186,7 +178,7 @@ export default function Home() {
                 </Button>
               }
             >
-              <Subscriptionbutton plan={planKey} />
+              <Subscriptionbutton plan={planKey} onRecorded={refreshActivePlan} />
             </Suspense>
           </div>
           <Link

@@ -38,6 +38,7 @@ export const config = {
     "/auditor/questionnaire/:path*",
     "/organization/:path*",
     "/organizations/:path*",
+    "/subscriptions/:path*",
     "/admin/auditors/:path*",
     "/admin/auditor/:path*",
     "/external-auditors/:path*",

@@ -101,6 +101,27 @@ export function findPlan(institution: InstitutionType, plan: PlanType): Plan | n
     .find((p) => p.name === plan) ?? null;
 }
 
+/** Which product and tier a PayPal billing plan id belongs to.
+ *
+ *  The reverse of `findPlan`, for the webhook: PayPal tells us the plan id it
+ *  charged against and nothing else, so this is the only way to turn an
+ *  incoming payment into a product and a tier. Returns null for an id that is
+ *  not in the catalogue — a plan created by hand in the PayPal dashboard, or a
+ *  live id while the catalogue still holds sandbox ones. */
+export function findByPaypalPlanId(
+  paypalPlanId: string | null | undefined,
+): { institutionType: InstitutionType; plan: PlanType } | null {
+  if (!paypalPlanId) return null;
+  for (const subscription of CATALOG) {
+    for (const plan of subscription.plans) {
+      if (plan.paypalPlanId && plan.paypalPlanId === paypalPlanId) {
+        return { institutionType: subscription.institutionType, plan: plan.name };
+      }
+    }
+  }
+  return null;
+}
+
 /** Which evaluation models this institution type and tier may use. Used to gate
  *  the API, not just the menu. */
 export function featuresFor(institution: InstitutionType, plan: PlanType): string[] {

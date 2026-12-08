@@ -59,6 +59,9 @@ export const ROUTE_ACCESS: RouteRule[] = [
   { path: '/em-database', roles: ['admin', 'hod', 'unit-head'] },
   { path: '/organization', roles: ['admin'] },
   { path: '/organizations', roles: ['super-admin'] },
+  // Products bought, plans in force and who is paid up — cross-tenant, so the
+  // platform operator only (sidebar: "Subscriptions").
+  { path: '/subscriptions', roles: ['super-admin'] },
   { path: '/admin/auditors', roles: ['admin', 'super-admin'] },
   // The cross-org auditor overview + global-recognition review queue, as two
   // tabs on one page — platform operator only, matching the sidebar.

@@ -1,5 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import prisma from "../prisma.dev";
+import {
+  recordPaypalCancellation,
+  recordPaypalRenewal,
+  recordPaypalSubscription,
+} from "@/app/lib/billing/paypalLedger";
 
 // PayPal has separate live/sandbox API hosts; verifying against sandbox in
 // production would reject every real webhook. PAYPAL_MODE must be set to
@@ -95,109 +99,62 @@ export async function POST(req: NextRequest) {
     // =====================================================
     // SUBSCRIPTION CREATED / ACTIVATED  (UPGRADE-AWARE)
     // =====================================================
+    //
+    // The upgrade-awareness, the attribution and the renewal arithmetic all
+    // live in app/lib/billing/paypalLedger.ts now, shared with the other
+    // webhook route (app/api/paypal/webhook) — the two held near-identical
+    // copies of this logic and both wrote columns subscriptions_info does not
+    // have ('org', 'started_at', 'updated_at'), so neither ever recorded
+    // anything. Either URL may be the one registered in the PayPal dashboard,
+    // so both are kept and both now behave identically.
 
     if (
       eventType === "BILLING.SUBSCRIPTION.CREATED" ||
       eventType === "BILLING.SUBSCRIPTION.ACTIVATED"
     ) {
-      const subscriptionId = resource.id;
-      const planId = resource.plan_id;
-      const status = resource.status;
-
-      const payerEmail =
-        resource.subscriber?.email_address ?? "unknown@example.com";
-
-      const payerName =
-        `${resource.subscriber?.name?.given_name ?? ""} ${
-          resource.subscriber?.name?.surname ?? ""
-        }`.trim() || "Unknown";
-
       const amountValue =
         resource.billing_info?.last_payment?.amount?.value ??
         resource.plan?.billing_cycles?.[0]?.pricing_scheme?.fixed_price?.value ??
-        "0.00";
+        null;
 
-      const paidTime =
-        resource.billing_info?.last_payment?.time ??
-        resource.create_time ??
-        new Date().toISOString();
-
-      // 🔍 check existing active subscription
-      const existing = await prisma.$queryRaw<any[]>`
-        SELECT id FROM subscriptions_info
-        WHERE pesuser_email = ${payerEmail}
-        AND status = 'success'
-        AND expires_at > NOW()
-        LIMIT 1
-      `;
-
-      // 🔁 mark upgrade if exists
-      if (existing.length) {
-        await prisma.$executeRaw`
-          UPDATE subscriptions_info
-          SET status = 'upgraded',
-              expires_at = NOW(),
-              replaced_by = ${subscriptionId}
-          WHERE id = ${existing[0].id}
-        `;
-        console.log("⬆️ Existing plan upgraded for", payerEmail);
-      }
-
-      // 💾 insert new subscription
-      await prisma.$executeRaw`
-        INSERT INTO subscriptions_info (
-          pesuser_email,
-          pesuser_name,
-          org,
-          plan_code,
-          plan_name,
-          reference,
-          status,
-          amount,
-          paid_at,
-          created_at,
-          started_at,
-          expires_at
-        )
-        VALUES (
-          ${payerEmail},
-          ${payerName},
-          'N/A',
-          ${planId},
-          'PAYPAL_PLAN',
-          ${subscriptionId},
-          'success',
-          ${Number(amountValue)},
-          ${paidTime},
-          now(),
-          now(),
-          now() + interval '1 year'
-        )
-        ON CONFLICT (reference) DO NOTHING
-      `;
+      await recordPaypalSubscription({
+        reference: resource.id,
+        paypalPlanId: resource.plan_id ?? null,
+        status: resource.status ?? null,
+        paidAt: new Date(
+          resource.billing_info?.last_payment?.time ?? resource.create_time ?? Date.now(),
+        ),
+        nextBillingTime: resource.billing_info?.next_billing_time
+          ? new Date(resource.billing_info.next_billing_time)
+          : null,
+        amount: amountValue === null ? null : Number(amountValue),
+        payerEmail: resource.subscriber?.email_address ?? null,
+        payerName:
+          `${resource.subscriber?.name?.given_name ?? ""} ${
+            resource.subscriber?.name?.surname ?? ""
+          }`.trim() || null,
+      });
     }
 
     // =====================================================
-    // PAYMENT SUCCESS
+    // PAYMENT SUCCESS — the year starts again from this payment
     // =====================================================
 
     if (
       eventType === "BILLING.SUBSCRIPTION.PAYMENT.SUCCEEDED" ||
       eventType === "PAYMENT.SALE.COMPLETED"
     ) {
-      const subId = resource.billing_agreement_id ?? resource.id;
-      const paidTime =
-        resource.update_time ?? resource.create_time ?? new Date().toISOString();
-
-      await prisma.$executeRaw`
-        UPDATE subscriptions_info
-        SET status = 'success',
-            paid_at = ${paidTime},
-            updated_at = now()
-        WHERE reference = ${subId}
-      `;
-
-      console.log("💰 Payment success:", subId);
+      const reference = resource.billing_agreement_id ?? resource.id;
+      const renewal = await recordPaypalRenewal({
+        reference,
+        paidAt: new Date(resource.update_time ?? resource.create_time ?? Date.now()),
+        nextBillingTime: resource.billing_info?.next_billing_time
+          ? new Date(resource.billing_info.next_billing_time)
+          : null,
+      });
+      if (!renewal.renewed) {
+        console.warn("paypal-wehook: payment for an unknown subscription", reference);
+      }
     }
 
     // =====================================================
@@ -205,16 +162,7 @@ export async function POST(req: NextRequest) {
     // =====================================================
 
     if (eventType === "BILLING.SUBSCRIPTION.CANCELLED") {
-      const subId = resource.id;
-
-      await prisma.$executeRaw`
-        UPDATE subscriptions_info
-        SET status = 'cancelled',
-            updated_at = now()
-        WHERE reference = ${subId}
-      `;
-
-      console.log("🛑 Subscription cancelled:", subId);
+      await recordPaypalCancellation(resource.id);
     }
 
     return NextResponse.json({ received: true });
